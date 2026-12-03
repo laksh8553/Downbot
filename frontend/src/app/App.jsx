@@ -1,5 +1,5 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthPage } from '../features/auth/UI/pages/AuthPage.jsx';
+import { AuthPage } from '../features/auth/UI/pages/LoginPage.jsx';
 import { AccountPage } from '../features/auth/UI/pages/AccountPage.jsx';
 import { GuestRoute, ProtectedRoute, SessionGate } from '../features/auth/UI/components/SessionGate.jsx';
 import { PageShell } from '../features/auth/UI/components/PageShell.jsx';
