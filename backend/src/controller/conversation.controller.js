@@ -5,9 +5,19 @@ import { generateTitle } from '../services/ai/ai-title.service.js';
 import {createConversation,findConversationByIdAndUser,findConversationsByUser} from "../DAO/conversation.dao.js";
 import { findMessagesByConversation, createMessage } from '../DAO/message.dao.js';
 import model from "../services/ai/main.service.js";
-import { HumanMessage, AIMessage } from 'langchain';
+import { HumanMessage, AIMessage,SystemMessage } from 'langchain';
+import { MCPAdapter } from "@langchain/mcp-adapters";
+import { createAgent, AIMessageChunk } from "langchain";
 
+const adapter = new MCPAdapter({
+  servers: {
+    tavily: {
+      url: env.TAVILY_URL,
+    },
+  },
+});
 
+const tools = await adapter.listTools();
 
 /**
  * @POST 
@@ -49,8 +59,31 @@ export async function handleMessage(req, res, next) {
     messages.push(new HumanMessage(content));
 
 
-    const stream = await model.stream(messages);
+    await createMessage({
+      role: "user",
+      content: content,
+      conversation: conversation._id,
+    });
 
+    const agent = createAgent({
+      model,
+      tools,
+    });
+
+    const stream = await agent.stream(
+      {
+        messages: [
+          new SystemMessage(`
+            - Your name is downbot.
+            - Current Date:- ${new Date().toISOString()}
+            `),
+          ...messages,
+        ],
+      },
+      {
+        streamMode: "messages",
+      },
+    );
 
     // ––––––––––––––––––––– set headers for SSE ––––––––––––––––––––––
     res.setHeader('Content-Type', 'text/event-stream');
@@ -64,14 +97,16 @@ export async function handleMessage(req, res, next) {
     })}\n\n`);
 
     let aiChunk = null;
-    for await (const chunk of stream) {
-        if (aiChunk == null) {
-            aiChunk = chunk;
-        } else {
-            aiChunk = aiChunk.concat(chunk);
-        }
+    for await (const [chunk] of stream) {
 
-        res.write(`data: ${JSON.stringify({ chunk: chunk.content })}\n\n`);
+        if (chunk instanceof AIMessageChunk) {
+          if (aiChunk == null) {
+            aiChunk = chunk;
+          } else {
+            aiChunk = aiChunk.concat(chunk);
+          }
+          res.write(`data: ${JSON.stringify({ chunk: chunk.content })}\n\n`);
+        }
     }
 
     // ––––––––––––––––––––– end of SSE –––––––––––––––––––––
@@ -114,7 +149,7 @@ export async function getMessagesByConversation(req, res, next) {
     }
 
     const messages = (await findMessagesByConversation(conversation.id))
-    // .filter(message => message.role !== "tool")
+    //.filter(message => message.role !== "tool")
 
     return sendSuccess(res, 200, 'Messages fetched successfully', { messages });
 }
