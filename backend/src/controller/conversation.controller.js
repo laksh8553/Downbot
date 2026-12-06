@@ -8,6 +8,7 @@ import model from "../services/ai/main.service.js";
 import { HumanMessage, AIMessage,SystemMessage } from 'langchain';
 import { MCPAdapter } from "@langchain/mcp-adapters";
 import { createAgent, AIMessageChunk } from "langchain";
+import { getUserContext, setUserContext } from "../services/ai/memory.tool.js";
 
 const adapter = new MCPAdapter({
   servers: {
@@ -67,7 +68,7 @@ export async function handleMessage(req, res, next) {
 
     const agent = createAgent({
       model,
-      tools,
+      tools: [setUserContext, getUserContext, ...tools],
     });
 
     const stream = await agent.stream(
@@ -82,7 +83,10 @@ export async function handleMessage(req, res, next) {
       },
       {
         streamMode: "messages",
-      },
+        configurable: {
+          userId: user.id,
+        }
+      }
     );
 
     // ––––––––––––––––––––– set headers for SSE ––––––––––––––––––––––
