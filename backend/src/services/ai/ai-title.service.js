@@ -10,15 +10,8 @@ const model = new ChatGroq({
 
 const structureModel = model.withStructuredOutput(
   z.object({
-    title: z
-      .string()
-      .min(1)
-      .max(60)
-      .describe(
-        "The title of the conversation on the basis of the user's message",
-      ),
-  }),
-);
+    title: z.string().min(1).max(60).describe("The title of the conversation on the basis of the user's message"),
+  }))
 
 /**
  * @function generateTitle
@@ -37,9 +30,9 @@ export async function generateTitle(message) {
         
         `);
 
-  const humanMessage = new HumanMessage(message);
+  const humanMessage = new HumanMessage(message)
 
-  const response = await structureModel.invoke([systemMessage, humanMessage]);
+  const response = await structureModel.invoke([systemMessage, humanMessage])
 
-  return response;
+  return response
 }
