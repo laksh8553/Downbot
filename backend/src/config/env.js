@@ -9,7 +9,7 @@ const nodeEnv = process.env.NODE_ENV || 'development';
 if (!['development', 'test', 'production'].includes(nodeEnv)) {
   throw new Error('NODE_ENV must be development, test, or production');
 }
-const port = Number(process.env.PORT || 5001);
+const port = Number(process.env.PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be 1-65535');
 if (!/^mongodb(\+srv)?:\/\/\S+$/.test(process.env.MONGODB_URI)) {
   throw new Error('MONGODB_URI must be a MongoDB connection string');

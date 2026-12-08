@@ -10,7 +10,7 @@ Use the [frontend Vite proxy](../frontend/vite.config.js) for development:
 ```js
 server: {
   proxy: {
-    '/api': { target: 'http://127.0.0.1:5001', changeOrigin: true }
+    '/api': { target: 'http://127.0.0.1:3000', changeOrigin: true }
   }
 }
 ```

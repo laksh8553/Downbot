@@ -1,131 +1,134 @@
 # Downbot
 
-A calm, authentication-only starting point for a future multi-model AI chat app.
-Includes registration, login, rotating sessions, a protected account page, and logout.
-No chat, OAuth, email verification, or password-reset functionality is implemented.
+A full-stack, multi-model AI chat application with persistent cross-session user memory, real-time web search via MCP, Server-Sent Events (SSE) token streaming, and rotating JWT authentication.
 
-## Run locally
+## Features
 
-Requirements: Node.js **22.12+** and MongoDB. The backend itself uses plain JavaScript
-ES modules; the Node minimum accommodates the frontend tooling.
+### AI & Conversation Engine
+- **Tool-Calling AI Agent**: Powered by LangChain (`createAgent`), combining a Cohere `command-a-plus-05-2026` chat model (via Cohere's OpenAI-compatible API) with custom tools and external MCP tools.
+- **Real-Time Token Streaming (SSE)**: Streams assistant responses incrementally over `text/event-stream` (`ReadableStream` on the client), emitting conversation metadata first (`conversationId`, `title`) followed by `AIMessageChunk` content chunks.
+- **Persistent Long-Term User Memory**: Custom LangChain tools (`getUserContext` and `setUserContext`) allow the AI agent to store and recall user-specific context across sessions in MongoDB (`Context` model).
+- **MCP Web Search Integration**: Connects to a Tavily MCP server via `@langchain/mcp-adapters` (`MCPAdapter`) so the agent can dynamically invoke external search tools.
+- **Automatic Conversation Title Generation**: Uses Groq (`qwen/qwen3.8-27b` via `@langchain/groq`) with Zod structured outputs (`withStructuredOutput`) to generate concise, relevant titles (≤ 60 chars) for new chats from the user's first prompt.
+- **LLM & Agent Observability (LangSmith)**: Instrumented via LangSmith environment tracing (`LANGSMITH_TRACING`) to inspect multi-step agent runs, Cohere/Groq model latency, token usage, memory tool calls, and Tavily MCP executions.
+- **Conversation & Message Persistence**: Stores user conversations and chronological message history (`user`, `assistant`, `tool`) in MongoDB with indexed queries and strict per-user ownership checks.
 
-```sh
-npm install
-cp backend/.env.example backend/.env
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-# Run the command twice. Put different values in ACCESS_TOKEN_SECRET and
-# REFRESH_TOKEN_SECRET in backend/.env. Start MongoDB and set MONGODB_URI.
-npm run dev
-```
+### Frontend Chat Experience
+- **Four-Layer Feature Architecture**: Organized into `API/`, `State/`, `Hooks/`, and `UI/` layers for both `auth` and `conversation` features.
+- **Optimized Streaming UI**: Isolates in-flight tokens in `aiLatestMessage` so only `StreamingMessage` re-renders per token while committed messages stay memoized.
+- **Smart Auto-Scroll & Stream Cancellation**: Follows incoming tokens only when the reader is near the bottom (`160px` threshold) and aborts active streams via `AbortController` on sign-out or unmount.
+- **Rich Markdown Rendering**: Renders GitHub-flavored Markdown (`react-markdown` + `remark-gfm`) with scrollable tables, external link handling, and no raw HTML injection.
+- **Responsive & Accessible UI**: Collapsible mobile conversation drawer, auto-resizing composer (`Enter` to send, `Shift+Enter` for newline, IME composition guard), keyboard/screen-reader landmarks, and automatic light/dark theming via Tailwind CSS v4 (`prefers-color-scheme`).
 
-Open **http://127.0.0.1:5173**. The API listens on port **5001** (avoiding macOS AirPlay's port 5000). Keep the same
-hostname while testing; switching between localhost and 127.0.0.1 changes cookies.
-Do not commit `.env` or use the same signing secret for both token types.
+### Authentication & Security
+- **Dual-Token JWT Session Architecture**: Short-lived 15-minute access tokens stored only in Redux memory (never `localStorage`/`sessionStorage`) paired with 7-day HTTP-only `SameSite=Strict` refresh cookies scoped to `/api/v1/auth`.
+- **Atomic Refresh Token Rotation**: Enforces one active session per user with unique `jti` claims and atomic compare-and-swap rotation in MongoDB to prevent token replay.
+- **Single-Flight Token Refresh**: Deduplicates concurrent `401` refresh calls across Axios and `fetch` SSE requests, automatically retrying the original request once refreshed.
+- **Hardened Credentials & API Guardrails**: `bcryptjs` (10 rounds, 72-byte UTF-8 password guard), timing-equalized login checks, `express-validator` input validation, `express-rate-limit` (30 failed attempts per IP / 15 min), `16kb` payload limits, and `Cache-Control: no-store` on auth routes.
+
+## Tech Stack
+
+- **Frontend**: React 19, Vite 7, Redux Toolkit, React Router 7, Tailwind CSS v4, Axios, `react-markdown`, `remark-gfm`, `lucide-react`, `@fontsource/inter`, `@fontsource/plus-jakarta-sans`
+- **Backend**: Node.js (`>=22.12.0`, ESM), Express 5, MongoDB & Mongoose 8, `jsonwebtoken`, `bcryptjs`, `express-validator`, `express-rate-limit`, `cookie-parser`, `morgan`
+- **AI & Orchestration**: LangChain (`langchain`, `@langchain/core`, `@langchain/openai`, `@langchain/groq`, `@langchain/mcp-adapters`), LangSmith (observability & tracing), Cohere (`command-a-plus-05-2026`), Groq (`qwen/qwen3.8-27b`), Tavily MCP, Zod
+- **Testing & Tooling**: Node.js test runner (`node --test`), `supertest`, `mongodb-memory-server`, Vitest, React Testing Library, `axios-mock-adapter`, ESLint 9
 
 ## Architecture
 
 ```text
 backend/src/
-  routes/ -> controller/ -> DAO/ -> models/
-  config/       environment validation and database connection
-  middleware/   authentication, validation, centralized failures
-  validators/   express-validator rules
-  utils/        JWT, response helpers, AppError
-  types/        shared JavaScript JSDoc domain/response contracts
-  services/     reserved for future third-party integrations
+  config/       env validation and MongoDB connection lifecycle
+  routes/       /api/v1/auth and /api/v1/conversation route definitions
+  controller/   auth session lifecycle & SSE AI conversation orchestration
+  services/ai/  Cohere chat model, Groq title generator, and memory tools
+  DAO/          Mongoose data access layer (user, conversation, message, context)
+  models/       Mongoose schemas & indexes
+  validators/   express-validator request rules
+  middleware/   JWT auth guard, validation error formatting, 404 & central error handler
+  utils/        JWT signing/verification, AppError, asyncHandler, API response envelope
 
 frontend/src/
-  app/          application routing and Redux store
-  features/auth/
-    API/        Axios requests and single-flight refresh/retry
-    State/      Redux Toolkit auth slice
-    Hooks/      form state, validation, API orchestration, session lifecycle
-    UI/         pages and presentational components
+  app/          React Router configuration, Redux store, 404 page
+  features/
+    auth/       API/ (Axios + refresh interceptor), State/, Hooks/, UI/
+    conversation/
+      API/      Fetch client with 401 refresh/retry and SSE stream parser
+      State/    Redux slice (conversations, message cache, isolated streaming state)
+      Hooks/    Request deduplication, stream lifecycle, lazy message loading
+      UI/       ChatPage, ConversationSidebar, MessageThread, Composer, MarkdownMessage
 ```
 
-Future features should each own these same four frontend layers. UI components
-never call Axios or dispatch Redux actions directly. Hooks connect API and State.
-The API layer receives session callbacks rather than importing the store.
+## API Endpoints
 
-The backend follows the `backend-boilerplate` skill, deliberately adapted to
-**JavaScript**: `.js` files, JSDoc contracts, and Node's native watch mode replace
-TypeScript, declaration files, compilation, and `tsx`. No application service layer.
+Base path: `/api/v1`
 
-## Proxy, cookies, and sessions
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/auth/register` | Public | Register user, set refresh cookie, return access JWT |
+| `POST` | `/auth/login` | Public | Authenticate user, rotate session cookie, return access JWT |
+| `POST` | `/auth/refresh` | Cookie | Atomically rotate refresh token and issue new access JWT |
+| `POST` | `/auth/logout` | Cookie | Revoke stored refresh token and clear cookie |
+| `GET` | `/auth/me` | Bearer | Return authenticated user profile |
+| `POST` | `/conversation` | Bearer | Send message (optional `conversation` ID) and stream AI reply via SSE |
+| `GET` | `/conversation` | Bearer | List all conversations owned by the authenticated user |
+| `GET` | `/conversation/messages/:conversationId` | Bearer | Fetch chronological messages for an owned conversation |
 
-All browser requests use relative `/api/v1/auth` URLs. Vite forwards `/api`:
+## Run Locally
 
-```js
-server: {
-  proxy: {
-    '/api': { target: 'http://127.0.0.1:5001', changeOrigin: true }
-  }
-}
-```
+Requirements: **Node.js 22.12+**, **MongoDB**, and API keys for **Groq**, **Cohere**, and **Tavily MCP**.
 
-There is **no CORS dependency or middleware**. If the backend port changes, update
-the target in [frontend/vite.config.js](./frontend/vite.config.js).
+1. Install dependencies from the repository root:
+   ```sh
+   npm install
+   ```
 
-- Access JWTs expire after 15 minutes and live only in Redux memory, not local or
-  session storage. Reload restores the session through the refresh cookie.
-- Refresh JWTs expire after seven days. The HTTP-only cookie uses `SameSite=Strict`,
-  path `/api/v1/auth`, and `Secure` in production.
-- One active refresh session per account. A new login replaces the previous one.
-- Rotation checks the stored token and uses an atomic compare-and-swap. Unique
-  JWT IDs prevent identical same-second tokens. Old cookies cannot be replayed.
-- Logout removes the stored refresh token and browser cookie. Already-issued
-  access tokens remain valid until their 15-minute expiry (stateless JWT behavior).
-- Concurrent refresh requests in one tab share a promise. Separate tabs/devices
-  do not coordinate rotations; a losing tab must sign in again.
-- Passwords use bcrypt with 10 rounds. Registration requires 8+ characters,
-  a letter, a number, and at most 72 UTF-8 bytes to avoid bcrypt truncation.
-- Failed login/registration attempts are rate limited to 30 per IP per 15 minutes.
-  The limiter is in-memory; use a shared store for multiple API instances.
-- Outages show actionable errors instead of silently appearing signed out.
+2. Create `backend/.env` from `backend/.env.example`:
+   ```sh
+   cp backend/.env.example backend/.env
+   ```
 
-## Validation
+3. Generate two distinct 32+ character secrets for `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET`:
+   ```sh
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+   ```
+
+4. Configure `backend/.env`:
+   ```env
+   NODE_ENV=development
+   PORT=3000
+   MONGODB_URI=mongodb://127.0.0.1:27017/downbot
+   ACCESS_TOKEN_SECRET=<secret-1>
+   REFRESH_TOKEN_SECRET=<secret-2>
+   GROQ_API_KEY=<your-groq-api-key>
+   COHERE_API_KEY=<your-cohere-api-key>
+   TAVILY_URL=<your-tavily-mcp-server-url>
+
+   # Optional: LangSmith observability
+   # LANGSMITH_TRACING=true
+   # LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+   # LANGSMITH_API_KEY=<your-langsmith-api-key>
+   # LANGSMITH_AGENT_ID=<your-agent-id>
+   # LANGSMITH_AGENT_ENVIRONMENT=development
+   ```
+
+5. Start both the API and web dev servers:
+   ```sh
+   npm run dev
+   ```
+   Open **http://127.0.0.1:5173**. The API listens on port **3000**, and Vite proxies `/api` requests to `http://127.0.0.1:3000` (see [frontend/vite.config.js](./frontend/vite.config.js)). Keep the same hostname (`127.0.0.1` vs `localhost`) while testing so cookies match the origin.
+
+## Validation & Testing
 
 ```sh
-npm run lint
-npm test
-npm run build
+npm run lint   # Run ESLint across workspaces
+npm test       # Run backend (node --test + mongodb-memory-server) and frontend (Vitest) tests
+npm run build  # Build production frontend bundle to frontend/dist
 ```
-
-Backend tests launch an isolated MongoDB through `mongodb-memory-server`; the
-first run may download a MongoDB binary. An installed binary can be reused:
-
-```sh
-MONGOMS_SYSTEM_BINARY="$(command -v mongod)" npm test
-```
-
-Tests cover the auth lifecycle, generic credential errors, validation, safe
-response shapes, cookie options, token replay/concurrency, session revocation,
-Axios retry behavior, route guards, and form failure states.
-There is no TypeScript compilation step; ESLint, integration tests, and Vite's
-production build validate the JavaScript implementation.
 
 ## Production
 
-`npm run build` creates `frontend/dist`. Serve it with an HTTPS reverse proxy that:
+1. Build the frontend with `npm run build` (`frontend/dist`).
+2. Serve behind a same-origin HTTPS reverse proxy that forwards `/api/*` (without stripping `/api`) to the Express backend and falls back to `index.html` for client routes.
+3. Set `NODE_ENV=production` and start the backend with `npm start`.
 
-1. Proxies `/api/*` to the Express API, without stripping the `/api` prefix.
-2. Serves the Vite output and falls back to `index.html` for frontend routes.
-3. Keeps the frontend and API on **the same origin**.
-
-Set `NODE_ENV=production` in the backend environment, provide MongoDB and two
-strong secrets, and run `npm start`. The API does not serve frontend static files,
-and Vite's development proxy is not a production server. The start script reads
-`backend/.env`; infrastructure-provided variables take precedence.
-Before deploying behind a proxy, configure Express `trust proxy` for the actual
-trusted proxy topology so IP rate limiting is correct; do not blindly trust all proxies.
-
-## Design
-
-The [Google Stitch design](https://stitch.withgoogle.com/projects/11127232767386413252)
-provided the off-white canvas, sage editorial panel, forest-green controls,
-stacked-card artwork, and generous split layout. Registration and account views
-share that visual language. Tailwind CSS styles the implementation; fonts are
-self-hosted. AI model names on the account page describe the future direction,
-not available integrations.
-
-See [backend API documentation](./backend/README.md) for all request/response examples.
+See [backend API documentation](./backend/README.md) for auth request/response examples.
